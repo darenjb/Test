@@ -1,0 +1,239 @@
+import { useState, useEffect } from "react";
+
+const PLAYER_NAME = "Ibidem";
+
+async function apiGet(path) {
+  const res = await fetch(`https://trackmania.io/api${path}`, {
+    headers: { "User-Agent": "TrackTimes/1.0 personal-lap-viewer" }
+  });
+  if (!res.ok) throw new Error(`API error ${res.status} on ${path}`);
+  return res.json();
+}
+
+function formatTime(ms) {
+  if (ms == null || ms < 0) return "—";
+  const minutes = Math.floor(ms / 60000);
+  const seconds = Math.floor((ms % 60000) / 1000);
+  const centis = Math.floor((ms % 1000) / 10);
+  if (minutes > 0)
+    return `${minutes}:${String(seconds).padStart(2, "0")}.${String(centis).padStart(2, "0")}`;
+  return `${seconds}.${String(centis).padStart(2, "0")}`;
+}
+
+function getMedalColor(medal) {
+  if (medal >= 4) return "#FFD700";
+  if (medal === 3) return "#C0C0C0";
+  if (medal === 2) return "#CD7F32";
+  if (medal === 1) return "#4ecdc4";
+  return "#555";
+}
+
+function getMedalLabel(medal) {
+  if (medal >= 4) return "Author";
+  if (medal === 3) return "Gold";
+  if (medal === 2) return "Silver";
+  if (medal === 1) return "Bronze";
+  return "None";
+}
+
+export default function App() {
+  const [tracks, setTracks] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [campaignName, setCampaignName] = useState("");
+  const [playerAccount, setPlayerAccount] = useState(null);
+
+  useEffect(() => {
+    async function load() {
+      try {
+        setLoading(true);
+        setError(null);
+
+        // 1. Find player
+        const searchRes = await apiGet(`/players?search=${PLAYER_NAME}`);
+        const player = searchRes?.results?.[0] || searchRes?.[0];
+        if (!player) throw new Error(`Player "${PLAYER_NAME}" not found.`);
+        setPlayerAccount(player);
+        const accountId = player.accountid;
+
+        // 2. Get seasonal campaigns
+        const campaignsRes = await apiGet("/campaigns/0");
+        const campaign = campaignsRes?.[0] || campaignsRes?.campaigns?.[0];
+        if (!campaign) throw new Error("No seasonal campaign found.");
+        setCampaignName(campaign.name || "Current Season");
+        const mapList = campaign.playlist || campaign.maps || [];
+        const mapUids = mapList.map(m => m.mapUid || m.uid || m.id);
+
+        // 3. Get player records on each map
+        const records = await Promise.allSettled(
+          mapUids.map(uid =>
+            apiGet(`/map/${uid}/playerrecord/${accountId}`)
+          )
+        );
+
+        const combined = mapList.map((map, i) => {
+          const rec = records[i];
+          const time = rec.status === "fulfilled" ? rec.value?.record?.time ?? rec.value?.time ?? null : null;
+          const medal = rec.status === "fulfilled" ? rec.value?.record?.medal ?? rec.value?.medal ?? 0 : 0;
+          return {
+            name: map.mapName || map.name || `Map ${i + 1}`,
+            number: i + 1,
+            time,
+            medal,
+            mapUid: mapUids[i]
+          };
+        });
+
+        setTracks(combined);
+      } catch (e) {
+        setError(e.message);
+      } finally {
+        setLoading(false);
+      }
+    }
+    load();
+  }, []);
+
+  const completed = tracks.filter(t => t.time != null).length;
+
+  return (
+    <div style={{
+      minHeight: "100vh",
+      background: "#0a0a0f",
+      fontFamily: "'Courier New', monospace",
+      color: "#e8e8e8",
+      padding: "0",
+      overflow: "hidden"
+    }}>
+      {/* Header */}
+      <div style={{
+        background: "linear-gradient(135deg, #0d0d1a 0%, #1a0a2e 50%, #0a1a0d 100%)",
+        borderBottom: "1px solid #00ff8820",
+        padding: "32px 40px 24px",
+        position: "relative",
+        overflow: "hidden"
+      }}>
+        {/* Grid lines bg */}
+        <div style={{
+          position: "absolute", inset: 0, opacity: 0.06,
+          backgroundImage: "linear-gradient(#00ff88 1px, transparent 1px), linear-gradient(90deg, #00ff88 1px, transparent 1px)",
+          backgroundSize: "40px 40px"
+        }} />
+        <div style={{ position: "relative" }}>
+          <div style={{ fontSize: "11px", letterSpacing: "4px", color: "#00ff8888", marginBottom: "8px", textTransform: "uppercase" }}>
+            Powered by Trackmania.io
+          </div>
+          <h1 style={{
+            fontSize: "clamp(28px, 5vw, 48px)",
+            fontWeight: "900",
+            margin: 0,
+            letterSpacing: "-1px",
+            background: "linear-gradient(90deg, #00ff88, #00cfff)",
+            WebkitBackgroundClip: "text",
+            WebkitTextFillColor: "transparent"
+          }}>
+            {PLAYER_NAME}
+          </h1>
+          <div style={{ fontSize: "13px", color: "#888", marginTop: "6px", letterSpacing: "1px" }}>
+            {campaignName && <span style={{ color: "#00ff8899" }}>{campaignName}</span>}
+            {!loading && !error && (
+              <span style={{ marginLeft: "16px" }}>
+                {completed}/{tracks.length} maps completed
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Body */}
+      <div style={{ padding: "32px 40px", maxWidth: "900px", margin: "0 auto" }}>
+        {loading && (
+          <div style={{ textAlign: "center", padding: "80px 0" }}>
+            <div style={{
+              display: "inline-block", width: "40px", height: "40px",
+              border: "2px solid #00ff8830", borderTop: "2px solid #00ff88",
+              borderRadius: "50%",
+              animation: "spin 0.8s linear infinite"
+            }} />
+            <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+            <div style={{ marginTop: "16px", color: "#555", fontSize: "13px", letterSpacing: "2px" }}>
+              LOADING TIMES...
+            </div>
+          </div>
+        )}
+
+        {error && (
+          <div style={{
+            background: "#1a0808", border: "1px solid #ff444430",
+            borderRadius: "8px", padding: "24px", color: "#ff6666", fontSize: "14px"
+          }}>
+            <strong>Error:</strong> {error}
+          </div>
+        )}
+
+        {!loading && !error && (
+          <div>
+            {/* Table header */}
+            <div style={{
+              display: "grid", gridTemplateColumns: "48px 1fr 120px 100px",
+              padding: "8px 16px", marginBottom: "8px",
+              fontSize: "10px", letterSpacing: "3px", color: "#444",
+              textTransform: "uppercase"
+            }}>
+              <span>#</span>
+              <span>Track</span>
+              <span style={{ textAlign: "right" }}>Time</span>
+              <span style={{ textAlign: "right" }}>Medal</span>
+            </div>
+
+            {/* Track rows */}
+            {tracks.map((track, i) => (
+              <div key={track.mapUid || i} style={{
+                display: "grid",
+                gridTemplateColumns: "48px 1fr 120px 100px",
+                alignItems: "center",
+                padding: "14px 16px",
+                marginBottom: "4px",
+                background: i % 2 === 0 ? "#0d0d14" : "#0a0a11",
+                border: "1px solid #ffffff08",
+                borderRadius: "6px",
+                transition: "border-color 0.2s",
+                cursor: "default"
+              }}
+                onMouseEnter={e => e.currentTarget.style.borderColor = "#00ff8830"}
+                onMouseLeave={e => e.currentTarget.style.borderColor = "#ffffff08"}
+              >
+                <span style={{ color: "#333", fontSize: "13px", fontWeight: "700" }}>
+                  {String(track.number).padStart(2, "0")}
+                </span>
+                <span style={{ fontSize: "14px", fontWeight: "600", color: "#ddd", letterSpacing: "0.3px" }}>
+                  {track.name}
+                </span>
+                <span style={{
+                  textAlign: "right",
+                  fontSize: "15px",
+                  fontWeight: "700",
+                  fontVariantNumeric: "tabular-nums",
+                  color: track.time != null ? "#00ff88" : "#333",
+                  letterSpacing: "0.5px"
+                }}>
+                  {formatTime(track.time)}
+                </span>
+                <span style={{
+                  textAlign: "right",
+                  fontSize: "11px",
+                  letterSpacing: "1px",
+                  fontWeight: "700",
+                  color: getMedalColor(track.medal),
+                  textTransform: "uppercase"
+                }}>
+                  {track.time != null ? getMedalLabel(track.medal) : "—"}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
